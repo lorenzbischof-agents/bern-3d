@@ -1,24 +1,19 @@
-# Says on a pull request what `pages` found it to cost a device more, or to have lost, against the published site
-# (docs/development.md, "Checks"): one comment, made only when there is something to look at and then kept up to date.
-#
-# Apart from `pages`, as a run for a pull request from a fork can't comment. This one can, so it runs nothing of the
-# pull request's: what that run measured is only read as numbers, and compared here by main's tools/budget.mjs.
-name: budget comment
+name: e2e
 on:
-  workflow_run:
-    workflows: [pages]
-    types: [completed]
-
+  push:
+    branches: [test/budget-comment]
 permissions: {}
-
-# one at a time for a branch, so that two runs don't both make the comment
-concurrency:
-  group: budget-comment-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
-
 jobs:
+  measure:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with: {sparse-checkout: .github}
+      - run: curl -fsSL https://lorenzbischof.github.io/bern-3d/budget.json | jq "$(cat .github/case.jq)" > budget.json
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with: {name: budget, path: budget.json, overwrite: true, retention-days: 1}
   comment:
-    # also after a failed run, which going over the budget makes it; a newer one follows a cancelled one
-    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion != 'cancelled'
+    needs: measure
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -37,11 +32,11 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-          RUN_ID: ${{ github.event.workflow_run.id }}
-          RUN_URL: ${{ github.event.workflow_run.html_url }}
-          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          RUN_ID: ${{ github.run_id }}
+          RUN_URL: https://github.com/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          HEAD_SHA: ${{ github.sha }}
           # OWNER:BRANCH; anyone can choose a branch's name, so it goes nowhere but into the variable
-          HEAD: ${{ github.event.workflow_run.head_repository.owner.login }}:${{ github.event.workflow_run.head_branch }}
+          HEAD: ${{ github.repository_owner }}:${{ github.ref_name }}
           MARKER: <!-- bern-3d-budget -->
         run: |
           cd "$(mktemp -d)"
@@ -55,7 +50,7 @@ jobs:
           # text in it could end up in the comment
           jq -e 'del(.countedBy) | [.. | scalars | type == "number"] | all' measured/budget.json > /dev/null ||
             { echo '::error::budget.json holds more than numbers'; exit 1; }
-          curl -fsSL --retry 2 "https://$GITHUB_REPOSITORY_OWNER.github.io/${GITHUB_REPOSITORY#*/}/budget.json" -o base.json
+          curl -fsSL --retry 2 "https://lorenzbischof.github.io/${GITHUB_REPOSITORY#*/}/budget.json" -o base.json
 
           # exits 1 on a FAIL, which is a result here, but without a table when it broke
           node "$GITHUB_WORKSPACE/tools/budget.mjs" --compare base.json measured/budget.json > table.md || [ -s table.md ]
