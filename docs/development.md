@@ -204,6 +204,10 @@ without a GPU. It fails when
 - a view or the start needs far more than on the published site, or most of a layer is gone
   (`tools/budget.mjs`, which has the limits; the table is in the run's summary).
 
+What went over one of the budget's limits, those that only warn included, is also said in a comment on the pull request, which later
+runs update ([`budget-comment.yml`](../.github/workflows/budget-comment.yml)). That workflow always runs as it is
+on `main`, so a pull request that changes it doesn't show the change.
+
 A change to `build/`, `tools/`, viewer JavaScript, the scripts in `source/` or the packages runs the unit tests separately
 ([`tests.yml`](../.github/workflows/tests.yml); here: `node --test tools/*.test.mjs` and
 `python3 -m unittest discover -s source -p '*_test.py'`).

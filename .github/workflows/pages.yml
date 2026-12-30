@@ -301,6 +301,14 @@ jobs:
       # published with the site, for the next pull requests to be compared with
       - name: what it asks of a device
         run: node tools/budget.mjs public --out=public/budget.json
+      # for the comment on the pull request (budget-comment.yml)
+      - if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: budget
+          path: public/budget.json
+          overwrite: true   # when the job is run again
+          retention-days: 1
       - name: against the published site
         if: github.event_name == 'pull_request'
         shell: bash

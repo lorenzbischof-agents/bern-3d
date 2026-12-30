@@ -1,0 +1,80 @@
+# Says on a pull request what `pages` found it to cost a device more, or to have lost, against the published site
+# (docs/development.md, "Checks"): one comment, made only when there is something to look at and then kept up to date.
+#
+# Apart from `pages`, as a run for a pull request from a fork can't comment. This one can, so it runs nothing of the
+# pull request's: what that run measured is only read as numbers, and compared here by main's tools/budget.mjs.
+name: budget comment
+on:
+  workflow_run:
+    workflows: [pages]
+    types: [completed]
+
+permissions: {}
+
+# one at a time for a branch, so that two runs don't both make the comment
+concurrency:
+  group: budget-comment-${{ github.event.workflow_run.head_repository.full_name }}-${{ github.event.workflow_run.head_branch }}
+
+jobs:
+  comment:
+    # also after a failed run, which going over the budget makes it; a newer one follows a cancelled one
+    if: github.event.workflow_run.event == 'pull_request' && github.event.workflow_run.conclusion != 'cancelled'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: write
+    steps:
+      # main, never the pull request
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          sparse-checkout: tools
+          persist-credentials: false
+      - name: compare and comment
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          RUN_URL: ${{ github.event.workflow_run.html_url }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+          # OWNER:BRANCH; anyone can choose a branch's name, so it goes nowhere but into the variable
+          HEAD: ${{ github.event.workflow_run.head_repository.owner.login }}:${{ github.event.workflow_run.head_branch }}
+          MARKER: <!-- bern-3d-budget -->
+        run: |
+          cd "$(mktemp -d)"
+          # the event names no pull request when it comes from a fork; none is found once it has a newer commit or is closed
+          number=$(gh api --method GET "repos/$GH_REPO/pulls" -f state=open -f head="$HEAD" \
+            --jq 'map(select(.head.sha == env.HEAD_SHA))[0].number // empty')
+          [ -n "$number" ] || { echo 'no open pull request is at this commit'; exit 0; }
+          measured=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/artifacts?name=budget" --jq .total_count)
+          [ "$measured" != 0 ] || { echo 'the run stopped before it measured'; exit 0; }
+          gh run download "$RUN_ID" -n budget -D measured
+          # text in it could end up in the comment
+          jq -e 'del(.countedBy) | [.. | scalars | type == "number"] | all' measured/budget.json > /dev/null ||
+            { echo '::error::budget.json holds more than numbers'; exit 1; }
+          curl -fsSL --retry 2 "https://$GITHUB_REPOSITORY_OWNER.github.io/${GITHUB_REPOSITORY#*/}/budget.json" -o base.json
+
+          # exits 1 on a FAIL, which is a result here, but without a table when it broke
+          node "$GITHUB_WORKSPACE/tools/budget.mjs" --compare base.json measured/budget.json > table.md || [ -s table.md ]
+          comment=$(gh api --paginate "repos/$GH_REPO/issues/$number/comments?per_page=100" \
+            --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith(env.MARKER))) | .id' | head -n 1)
+          # a line of the list is something that went over a limit
+          if ! grep -q '^- ' table.md && [ -z "$comment" ]; then
+            echo 'nothing to look at'
+            exit 0
+          fi
+          {
+            echo "$MARKER"
+            cat table.md
+            echo
+            if grep -q '^### .*: fine$' table.md; then echo 'An earlier commit was over a limit; this one is within them all.'; echo; fi
+            echo "Commit $HEAD_SHA, measured in [this run]($RUN_URL). Later runs update this comment."
+          } > body.md
+          if [ -n "$comment" ]; then
+            gh api --method PATCH "repos/$GH_REPO/issues/comments/$comment" -F body=@body.md --jq .html_url
+          else
+            gh api "repos/$GH_REPO/issues/$number/comments" -F body=@body.md --jq .html_url
+          fi
