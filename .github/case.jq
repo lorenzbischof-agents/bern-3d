@@ -1,1 +1,1 @@
-.views.street.triangles*=1.2
+.views.street.calls*=2
