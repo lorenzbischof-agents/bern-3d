@@ -9,7 +9,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with: {sparse-checkout: .github}
-      - run: curl -fsSL https://lorenzbischof.github.io/bern-3d/budget.json | jq "$(cat .github/case.jq)" > budget.json
+      - run: curl -fsSL https://lorenzbischof.github.io/bern-3d/budget.json | jq -c "$(cat .github/case.jq)" > budget.json
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
         with: {name: budget, path: budget.json, overwrite: true, retention-days: 1}
   comment:
@@ -39,24 +39,29 @@ jobs:
           HEAD: ${{ github.repository_owner }}:${{ github.ref_name }}
           MARKER: <!-- bern-3d-budget -->
         run: |
-          cd "$(mktemp -d)"
           # the event names no pull request when it comes from a fork; none is found once it has a newer commit or is closed
           number=$(gh api --method GET "repos/$GH_REPO/pulls" -f state=open -f head="$HEAD" \
             --jq 'map(select(.head.sha == env.HEAD_SHA))[0].number // empty')
           [ -n "$number" ] || { echo 'no open pull request is at this commit'; exit 0; }
-          measured=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/artifacts?name=budget" --jq .total_count)
+          measured=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID/artifacts?name=budget" \
+            --jq '[.artifacts[] | select(.expired | not)] | length')
           [ "$measured" != 0 ] || { echo 'the run stopped before it measured'; exit 0; }
-          gh run download "$RUN_ID" -n budget -D measured
-          # text in it could end up in the comment
-          jq -e 'del(.countedBy) | [.. | scalars | type == "number"] | all' measured/budget.json > /dev/null ||
-            { echo '::error::budget.json holds more than numbers'; exit 1; }
           curl -fsSL --retry 2 "https://lorenzbischof.github.io/${GITHUB_REPOSITORY#*/}/budget.json" -o base.json
+          # The numbers that the published site has too, and nothing else: no text of the pull request's gets into the
+          # comment, nor by way of an error message into the log.
+          { gh run download "$RUN_ID" -n budget -D measured && jq -s '
+              if length != 2 then error else . end | . as [$base, $head]
+              | reduce ($base | paths(type == "number")) as $path (
+                  {countedBy: (if $head.countedBy == $base.countedBy then $base.countedBy else "something else" end)};
+                  setpath($path; $head | getpath($path) | if type == "number" or . == null then . else error end))
+            ' base.json measured/budget.json > head.json; } 2> /dev/null ||
+            { echo '::error::could not read the budget.json that the run measured'; exit 1; }
 
           # exits 1 on a FAIL, which is a result here, but without a table when it broke
-          node "$GITHUB_WORKSPACE/tools/budget.mjs" --compare base.json measured/budget.json > table.md || [ -s table.md ]
+          node tools/budget.mjs --compare base.json head.json > table.md || [ -s table.md ]
           comment=$(gh api --paginate "repos/$GH_REPO/issues/$number/comments?per_page=100" \
             --jq '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith(env.MARKER))) | .id' | head -n 1)
-          # a line of the list is something that went over a limit
+          # a list line is something over a limit
           if ! grep -q '^- ' table.md && [ -z "$comment" ]; then
             echo 'nothing to look at'
             exit 0
@@ -65,8 +70,8 @@ jobs:
             echo "$MARKER"
             cat table.md
             echo
-            if grep -q '^### .*: fine$' table.md; then echo 'An earlier commit was over a limit; this one is within them all.'; echo; fi
-            echo "Commit $HEAD_SHA, measured in [this run]($RUN_URL). Later runs update this comment."
+            if grep -q '^### .*: fine$' table.md; then echo 'An earlier run was over a limit; this one is within them all.'; echo; fi
+            echo "Commit $HEAD_SHA, as measured by [its own run]($RUN_URL). Later runs update this comment."
           } > body.md
           if [ -n "$comment" ]; then
             gh api --method PATCH "repos/$GH_REPO/issues/comments/$comment" -F body=@body.md --jq .html_url
