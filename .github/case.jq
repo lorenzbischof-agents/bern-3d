@@ -1,1 +1,1 @@
-.
+.views.street.calls="@someone"
