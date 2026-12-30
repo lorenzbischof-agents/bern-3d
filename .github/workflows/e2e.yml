@@ -49,12 +49,12 @@ jobs:
           curl -fsSL --retry 2 "https://lorenzbischof.github.io/${GITHUB_REPOSITORY#*/}/budget.json" -o base.json
           # The numbers that the published site has too, and nothing else: no text of the pull request's gets into the
           # comment, nor by way of an error message into the log.
-          { gh run download "$RUN_ID" -n budget -D measured && jq -s '
+          { gh run download "$RUN_ID" -n budget -D "$RUNNER_TEMP/measured" && jq -s '
               if length != 2 then error else . end | . as [$base, $head]
               | reduce ($base | paths(type == "number")) as $path (
                   {countedBy: (if $head.countedBy == $base.countedBy then $base.countedBy else "something else" end)};
                   setpath($path; $head | getpath($path) | if type == "number" or . == null then . else error end))
-            ' base.json measured/budget.json > head.json; } 2> /dev/null ||
+            ' base.json "$RUNNER_TEMP/measured/budget.json" > head.json; } 2> /dev/null ||
             { echo '::error::could not read the budget.json that the run measured'; exit 1; }
 
           # exits 1 on a FAIL, which is a result here, but without a table when it broke
