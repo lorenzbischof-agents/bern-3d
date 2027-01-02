@@ -5,7 +5,8 @@ the bank or the wall behind it, differently from cell to cell: the paving climbs
 
 walls(): some of these are walls that the survey doesn't have as such: the fronts of underground garages, loading docks, and
 others that it leaves out. One is where the ground on the two sides of an edge, each carried on to it from the cells on its own
-side, is a step apart and is up there within a cell of it, and goes on flatter: a bank does not.
+side, is a step apart and is up there within a cell of it, and goes on flatter: a bank does not. Cells of 1 m can't tell a wall from
+a short steep bank, so measure_walls.py looks for its face in the scan's points, and the ground has only those where it finds one.
 
 Paving: everywhere else the paving keeps its own level up to its edge, smoothed along it as a kerb is, and the bank
 starts there."""
@@ -19,7 +20,7 @@ from shapely.ops import substring
 
 import ground_cache
 import osm
-from ground_walls import THIN, footprint
+from ground_walls import THIN
 from under_bridges import THROUGH
 
 UNDER = 'unterirdisches_Gebaeude'
@@ -120,7 +121,7 @@ def stretches(line, rise):
 
 
 def walls(z, seen, centres, covers, under, mapped, known, box):
-    """The walls that only the scan shows (its cells `z`, those `seen`, at `centres`), as thin areas: along the edges of the streets and
+    """Where the scan's cells (`z`, those `seen`, at `centres`) may show a wall that no source has, as its middle lines: along the edges of the streets and
     of the paved yards among the `covers` ({kind: area}), of the underground buildings (`under`) and, which are off by a metre or two,
     along those in OpenStreetMap (`mapped`, lines). None near what is `known` (walls, houses, stairs, bridges)."""
     tree, z = cKDTree(centres[seen]), z[seen]
@@ -140,7 +141,7 @@ def walls(z, seen, centres, covers, under, mapped, known, box):
     def thin(line, rise, shift):
         # offset_curve() loses a part of a whole ring
         open_ = [half for part in stretches(line, rise) for half in ([substring(part, 0, 0.5, True), substring(part, 0.5, 1, True)] if part.is_closed else [part])]
-        parts = [footprint(shapely.offset_curve(part, shift, join_style='mitre'), THIN) for part in open_]
+        parts = [shapely.offset_curve(part, shift, join_style='mitre') for part in open_]
         return [p for p in shapely.get_parts(parts) if not p.is_empty]
 
     earth = {covers[k]: near for k, near in EARTH.items() if k in covers}

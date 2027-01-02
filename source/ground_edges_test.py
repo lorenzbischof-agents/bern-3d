@@ -8,7 +8,7 @@ import shapely
 from scipy.ndimage import median_filter
 
 from ground_edges import THIN, Line, Paving, stretches, walls
-from ground_walls import Walled
+from ground_walls import Walled, footprint
 from swissdata import Grid
 
 BOX = 0, 0, 80, 60
@@ -28,9 +28,13 @@ def scan(high):
 WALL, BANK = (lambda d: np.where(np.asarray(d) > 0, HIGH, 0)), lambda d: np.clip(d, 0, 4) * 0.5
 
 
+def thin(lines):
+    return [footprint(line, THIN) for line in lines]
+
+
 def found(high, covers=STREET, under=(), mapped=(), known=()):
     z, centres = scan(high)
-    return walls(z.ravel(), np.ones(z.size, bool), centres, covers, list(under), list(mapped), list(known), BOX)
+    return thin(walls(z.ravel(), np.ones(z.size, bool), centres, covers, list(under), list(mapped), list(known), BOX))
 
 
 def ground(high, paved=True):
@@ -78,7 +82,7 @@ class Walls(unittest.TestCase):
         terrace = shapely.box(20.2, 15.2, 60.2, 45.2)
         jj, ii = np.mgrid[0:60, 0:80] + 0.5
         z = np.where(shapely.contains_xy(terrace, ii, jj), 502.0, 500.0)
-        made = walls(z.ravel(), np.ones(z.size, bool), np.column_stack([ii.ravel(), jj.ravel()]), {'Strasse_Weg': shapely.box(-50, -50, 130, 90) - terrace}, [], [], [], BOX)
+        made = thin(walls(z.ravel(), np.ones(z.size, bool), np.column_stack([ii.ravel(), jj.ravel()]), {'Strasse_Weg': shapely.box(-50, -50, 130, 90) - terrace}, [], [], [], BOX))
         self.assertAlmostEqual(shapely.area(made).sum(), THIN * terrace.length, delta=THIN * 8)
 
     def test_a_ring_has_no_start(self):

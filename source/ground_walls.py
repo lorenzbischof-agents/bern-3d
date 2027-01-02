@@ -101,11 +101,12 @@ def runs(ring, high):
 
 class Walled(Grid):
     """A swissdata.Grid whose heights keep to their side of the `walls` and `buildings` (polygons). `raw`: its heights
-    before they were smoothed over the outlines; `seen`: its cells that the scan has."""
+    before they were smoothed over the outlines; `seen`: its cells that the scan has; `tops`: the walls' (wall_tops.Tops), where measured:
+    the ground behind one doesn't stand over it, but goes no lower than at its foot."""
 
     paving = None   # a ground_edges.Paving
 
-    def __init__(self, grid, raw, seen, walls, buildings):
+    def __init__(self, grid, raw, seen, walls, buildings, tops=None):
         self.e0, self.n0, self.step, self.w, self.h = grid.e0, grid.n0, grid.step, grid.w, grid.h
         self.z = np.array(grid.z, float)
         # walls side by side are one: nothing tells the ground in a gap between them
@@ -116,6 +117,9 @@ class Walled(Grid):
         self.sides = sides_of(shapely.boundary([g for g in (self.walls, self.buildings) if not g.is_empty]))
         # its code too: ground_tin.py's own doesn't name it
         self.made_from = self.walls, self.buildings, np.asarray(seen), ground_cache.made_with('ground_walls.py', 'Walled').encode()
+        self.tops = tops
+        if tops:
+            self.made_from += tops.made_from
         jj, ii = np.mgrid[0:self.h, 0:self.w]
         self.centres = np.column_stack([self.e0 + ii.ravel() * self.step, self.n0 + jj.ravel() * self.step])
         off = self.off(self.centres, NEAR + REACH)
@@ -213,15 +217,27 @@ class Walled(Grid):
         z, found = self.fit(points[near], eyes)
         heights[near[found]] = z[found]
         inside = np.concatenate([np.flatnonzero(walled), near[on][~free]])
-        foot = np.full(len(inside), np.inf)
-        for way in AROUND:
-            z, found = self.out(points[inside], way)[:2]
-            foot[found] = np.minimum(foot[found], z[found])
+        foot = self.foot(points[inside])
         heights[inside] = np.where(np.isfinite(foot), foot, heights[inside])
         if self.paving:
             open_ = off >= ASIDE   # not on a wall's or a house's own edge
             heights[open_] = self.paving.at(points[open_], heights[open_])
+        if self.tops:
+            edge = np.flatnonzero(off < ASIDE)
+            top = self.tops.at(points[edge])
+            over = top < heights[edge]
+            edge, top = edge[over], top[over]
+            foot = self.foot(points[edge])   # none where a house is at the other side
+            heights[edge] = np.where(np.isfinite(foot), np.maximum(top, np.minimum(heights[edge], foot)), top)
         return heights
+
+    def foot(self, points):
+        """The lowest ground beside the wall that the points are on or in, inf where there is none."""
+        foot = np.full(len(points), np.inf)
+        for way in AROUND:
+            z, found = self.out(points, way)[:2]
+            foot[found] = np.minimum(foot[found], z[found])
+        return foot
 
     def out(self, points, ways):
         """The ground's height where the ways from points on or in a wall come out of it, which have one, and how far that is."""

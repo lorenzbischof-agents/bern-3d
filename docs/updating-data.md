@@ -136,8 +136,8 @@ or bridge deck, and colors the ground's upright faces along walls.
 
 Each wall is drawn once: by the buildings' model where that has it, else by `barriers.py`, from its foot to the higher ground
 behind it. The ground draws none: it steps up behind the survey's walls, out of sight (`ground_walls.py`).
-Walls that the survey lacks, of 1 m or more along its edges of paving and underground buildings, and of 0.6 m near OpenStreetMap's,
-are found with the ground (`ground_edges.py`) and kept in its files. Paving is level up to its edges. `barriers.py` ends
+Walls that the survey lacks are looked for in the ground's cells (`ground_edges.py`). `measure_walls.py` keeps those whose upright face the laser scan's points
+show, as the rest are banks, and measures how high these and the survey's walls go, in straight lines: both are in `tiles/walls.json`. Paving is level up to its edges. `barriers.py` ends
 with a check for walls that two sources draw just in front of each other, and stops when there are too many; it lists the
 places with most. `nix develop .#data -c python3 source/doubled_walls.py 2600-1199` runs it for some squares.
 
@@ -145,9 +145,9 @@ The barriers between a motorway's carriageways are in `tiles/guard-rails.json`, 
 doesn't show them. They follow the lines of `motorway.py`, so after changing those rules, or for a new scan or extract of
 OpenStreetMap, run `nix develop .#data -c python3 source/guard_rails.py` (about 3 minutes) and check the file into git.
 
-For new scan measurements, run `nix develop .#data -c python3 source/measure_barriers.py` after
-making the ground, then check the resulting `tiles/barrier-heights.json` into git. A mapped height
-takes priority over a scan measurement. Where both are missing, the layer uses a typical height.
+For a new scan or survey, empty `tiles/walls.json` (`[]`) and make the ground, so that it shows nothing of the old walls. Then run `nix develop .#data -c python3 source/measure_walls.py` and
+`nix develop .#data -c python3 source/measure_barriers.py`, and check the resulting `tiles/walls.json` and `tiles/barrier-heights.json` into git. A wall's
+top is that of `walls.json`, else a mapped height, else that of `barrier-heights.json`, else a typical one.
 
 After updating the crossings or the markings, run `source/make.py` again before the build: the ground is
 painted with them. When it says that buildings have no roof colour yet, look those up in the aerial photo

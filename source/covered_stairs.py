@@ -86,6 +86,7 @@ def main():
     from swissground import STEPS, ground_of, land_cover
     from swissplatforms import Bare
     from under_bridges import areas_of
+    import wall_tops
 
     if len(sys.argv) != 1:
         sys.exit(__doc__)
@@ -93,6 +94,7 @@ def main():
     box = (*corners.min(0).tolist(), *(corners.max(0) + 1000).tolist())
     stairs = shapely.STRtree(areas_of(objects(box, 'SOSF'), STEPS))
     items, scan, rows = alti_items((box[0] - MARGIN, box[1] - MARGIN, box[2] + MARGIN, box[3] + MARGIN)), Bare(), []
+    alone, tops = wall_tops.read()
     for path in sorted((TILES / 'shelters').glob('*.bin')):
         for _, triangles, kinds in unpack(path):
             for top in roofs(triangles[kinds == ROOF]):
@@ -106,7 +108,8 @@ def main():
                 points = np.column_stack([x.ravel(), y.ravel()])
                 points = points[shapely.contains_xy(on, *points.T)]
                 reach = [int(v) for v in (*np.floor(roof.area.bounds[:2]) - MARGIN, *np.ceil(roof.area.bounds[2:]) + MARGIN)]
-                ground = ground_of(reach, land_cover(objects(reach, 'LCSF')), list(objects(reach, 'SOSF')), items, list(objects(reach, 'SOLI')))[0]
+                ground = ground_of(reach, land_cover(objects(reach, 'LCSF')), list(objects(reach, 'SOSF')), items, list(objects(reach, 'SOLI')),
+                                   [(wall, top) for wall, top in alone if shapely.intersects(wall, shapely.box(*reach))], tops)[0]
                 over = roof.heights(points)
                 lacks = np.mean(over - ground.at_many(points) < HEADROOM)
                 room = room_at_foot(roof, scan, under)

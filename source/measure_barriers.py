@@ -10,6 +10,7 @@ import shapely
 
 import barriers
 import osm
+import wall_tops
 from city_ground import Ground
 from scan import GROUND, las_points, scan_item
 from swissdata import MADE, TILES, fetch, write_rows
@@ -87,7 +88,7 @@ def main():
     candidates = [(kind, line.buffer(width / 2 + 0.15), barriers.mapped_key(line), line.length)
                   for kind, line, tags in mapped if kind != 'fence' and 'height' not in tags
                   for width, _ in (barriers.SIZES[kind],)]
-    candidates += [(SURVEYED, poly, barriers.key(poly), poly.length / 2)
+    candidates += [(SURVEYED, poly, wall_tops.key(poly), poly.length / 2)
                    for poly, _ in barriers.surveyed(bounds) if 2 * poly.area / poly.length < barriers.WIDE]   # a wide one is a slope
     rows = list(measure(ground, candidates))
     path = TILES / 'barrier-heights.json'

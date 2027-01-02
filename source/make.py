@@ -31,7 +31,7 @@ INDEX = MADE / 'index.json'
 # repository, and what it writes in tiles/made/
 LAYERS = {
     'buildings': (('swissbuildings.py', '--bfs', '351'), (), ('source/roofs.txt', 'tiles/shelters'), ('buildings',)),
-    'ground': (('swissground.py', '--bfs', '351'), (), ('source/survey', 'tiles/crossings', 'tiles/markings', 'tiles/sculptures', 'tiles/platforms.json', 'tiles/covered-stairs.json', 'tiles/sports.json', 'tiles/stairs.json'), ('ground',)),
+    'ground': (('swissground.py', '--bfs', '351'), (), ('source/survey', 'tiles/crossings', 'tiles/markings', 'tiles/sculptures', 'tiles/platforms.json', 'tiles/covered-stairs.json', 'tiles/sports.json', 'tiles/stairs.json', 'tiles/walls.json'), ('ground',)),
     'transit-network': (('transit_network.py',), (), ('source/survey',), ('transit-network.npz',)),
     'structures': (('bernstructures.py',), ('ground', 'transit-network'), ('source/survey', 'tiles/bridges.json'), ('structures',)),
     'rails': (('swissrails.py',), ('ground', 'structures', 'transit-network'), (), ('rails.bin',)),
@@ -39,7 +39,7 @@ LAYERS = {
     'signals': (('signals.py',), ('ground', 'structures'), ('tiles/signals.json',), ('signals.bin',)),
     'masts': (('masts.py',), ('buildings', 'ground', 'structures'), ('tiles/masts.json',), ('masts.bin',)),
     'doors': (('swissdoors.py',), ('buildings', 'ground'), ('tiles/arcades.json',), ('doors',)),
-    'barriers': (('barriers.py',), ('buildings', 'ground', 'structures'), ('source/survey', 'tiles/bridges.json', 'tiles/shelters', 'tiles/barrier-heights.json', 'tiles/guard-rails.json'), ('barriers',)),
+    'barriers': (('barriers.py',), ('buildings', 'ground', 'structures'), ('source/survey', 'tiles/bridges.json', 'tiles/shelters', 'tiles/barrier-heights.json', 'tiles/guard-rails.json', 'tiles/walls.json'), ('barriers',)),
     'facades': (('facades.py',), ('buildings',), (), ('facades',)),
     'transit': (('transit.py',), ('ground', 'structures', 'transit-network'), (), ('transit.bin',)),
 }

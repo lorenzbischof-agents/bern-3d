@@ -13,7 +13,7 @@ class Ground:
     """Heights of the city's ground (tiles/made/ground/E-N.bin) at points in LV95."""
 
     def __init__(self, folder):
-        self.squares, self.walls = {}, []   # of the walls those that only the scan shows (ground_edges.py), as areas
+        self.squares, self.walls = {}, []   # of the walls those that only the scan shows (tiles/walls.json), as areas
         for f in sorted(folder.glob('*.bin')):
             e, n = map(int, f.stem.split('-'))
             data = f.read_bytes()

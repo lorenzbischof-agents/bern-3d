@@ -59,6 +59,7 @@ from sculpture_file import read_ground as scanned_ground
 import ground_cache
 import osm
 import under_bridges
+import wall_tops
 
 MARGIN = 40    # m of data round a square
 OWN_REACH = 0.25   # m from a cell of a scan's own ground (sculpture_file.py) that its height holds
@@ -104,7 +105,7 @@ SOURCES = {
         'url': 'https://www.swisstopo.admin.ch/en/height-model-swisssurface3d',
         'licence': 'swisstopo open geodata, https://www.swisstopo.admin.ch/en/terms-of-use-free-geodata-and-geoservices'},
     'Cadastral survey, land cover and single objects (amtliche Vermessung)': SURVEY,
-    'OpenStreetMap (outdoor stairs, surfaces, walls)': {
+    'OpenStreetMap (outdoor stairs, surfaces, walls through tiles/walls.json)': {
         'url': osm.URL,
         'licence': '© OpenStreetMap contributors, ODbL, https://www.openstreetmap.org/copyright'},
     'swissTLM3D, OpenStreetMap (sports fields)': {
@@ -139,19 +140,25 @@ def sheets_of(reach):
             for n in range(reach[1] // 1000, (reach[3] - 1) // 1000 + 1)]
 
 
-def inputs(square, osm_steps=(), tlm_stairs=(), surfaces=None, pitch_lines=(), platforms=((), ()), covered=(), mapped=()):
+def surveyed_in(reach):
+    """What is read of the survey in a box: {layer: [(kind, rings)]}."""
+    return {layer: [(kind, rings) for kind, rings in survey_objects(reach, layer) if kinds is None or kind in kinds]
+            for layer, kinds in SURVEYED.items()}
+
+
+def inputs(square, osm_steps=(), tlm_stairs=(), surfaces=None, pitch_lines=(), platforms=((), ()), covered=(), alone=(), tops={}):
     """All that a square is made from but for the elevation: `survey` {layer: [(kind, rings)]}, `stripes` and `marks`
     ({paint: areas}) of the paint, the photo scans' own ground (`cells`, `feet`), the stairs near it of all
     the `osm_steps` and `tlm_stairs`, and what of the `surfaces` ({material: area}) and
-    the `pitch_lines` (areas), the `platforms` (their areas, and the paint's on them), the `covered` stairs (covered_stairs.Surface) and the `mapped` walls (lines) is near. build_square() must read
+    the `pitch_lines` (areas), the `platforms` (their areas, and the paint's on them), the `covered` stairs (covered_stairs.Surface) and the walls that are `alone` in the scan and the `tops`
+    of the survey's (wall_tops.read()) is near. build_square() must read
     nothing else in the repository, as made_from() wouldn't know that it has changed."""
     e, n = square
     reach = reach_of(square)
     box = shapely.box(*reach)
     near = lambda areas: [p for p in areas if shapely.intersects(p, box)]
     stairs = lambda all_of_them: [s for s in all_of_them if shapely.intersects(shapely.LineString(s['line']), box)]
-    survey = {layer: [(kind, rings) for kind, rings in survey_objects(reach, layer) if kinds is None or kind in kinds]
-              for layer, kinds in SURVEYED.items()}
+    survey = surveyed_in(reach)
     around = [f'{e + de}-{n + dn}' for de in (-1, 0, 1) for dn in (-1, 0, 1)]
     marks = [read_markings(name) for name in around]
     cells, feet = scanned_ground(reach)
@@ -159,7 +166,9 @@ def inputs(square, osm_steps=(), tlm_stairs=(), surfaces=None, pitch_lines=(), p
             'marks': {paint: near(p for m in marks for p in m[paint]) for paint in PAINTS}, 'cells': cells, 'feet': feet,
             'osm_steps': stairs(osm_steps), 'tlm_stairs': stairs(tlm_stairs),
             'pitch_lines': near(pitch_lines), 'platforms': [[p for p in platforms[0] if shapely.intersects(p.area, box)], near(platforms[1])],
-            'mapped': near(mapped), 'covered': [stair.triangles for stair in covered if shapely.intersects(stair.area, box)],
+            'alone': [(wall, top) for wall, top in alone if shapely.intersects(wall, box)],
+            'tops': {key: tops[key] for wall, _ in surveyed(survey['SOSF'], survey['SOLI']) if (key := wall_tops.key(wall)) in tops},
+            'covered': [stair.triangles for stair in covered if shapely.intersects(stair.area, box)],
             'surfaces': {m: near for m, area in (surfaces or {}).items() if not (near := areas_only(shapely.intersection(area, box))).is_empty}}
 
 
@@ -176,12 +185,13 @@ def scan_kept(sheet, kind):
     return (CACHE / f'{scan_item(sheet)[0]}-class{kind}-{STEP}m.npy').exists()
 
 
-def ground_grid(bare, reach, covers, objects, lines, mapped, platforms=None):
-    """The ground on STEP cells over the box `reach`, as a swissdata.Grid: the scan's, and where it
+def terrain(bare, reach, covers, objects, platforms=None):
+    """The heights of STEP cells over the box `reach` (rows north, columns east): the scan's, and where it
     sees none swissALTI3D (`bare`) moved by how far the scan is off it round there (so that a hole in a deck
-    the scan calls ground isn't a pit down to the bare earth under it), on the `platforms` (platforms.Raised) without their stairwells, and under bridges by the `covers` ({kind: area})
-    that go through (under_bridges.py: `objects` and `lines` are the survey's, (kind, rings)), each side of a wall by itself
-    (ground_walls.py), also of those that only the scan shows, `mapped` or not, and the paving level up to its edges (ground_edges.py); the scan's items used."""
+    the scan calls ground isn't a pit down to the bare earth under it), on the
+    `platforms` (platforms.Raised) without their stairwells, and under bridges by the `covers` ({kind: area})
+    that go through (under_bridges.py: `objects` are the survey's, (kind, rings)); which of them the scan sees, their middles, and
+    the scan's items used."""
     e0, n0, e1, n1 = reach
     w, h = round((e1 - e0) / STEP), round((n1 - n0) / STEP)
 
@@ -227,13 +237,32 @@ def ground_grid(bare, reach, covers, objects, lines, mapped, platforms=None):
     if bridges := under_bridges.areas_of(objects, under_bridges.BRIDGE):
         z, _ = under_bridges.fill(z, known, scanned(BRIDGE)[0], centres.reshape(h, w, 2), covers, bridges,
                                   under_bridges.areas_of(objects, under_bridges.TUNNEL))
+    return z, known, centres, items
+
+
+def built(covers, objects, lines):
+    """The survey's walls, its houses, and its stairs, bridges and tunnels, as lists of areas."""
     walls = [wall for wall, _ in surveyed(objects, lines)]
     houses = [covers[BUILDING]] if BUILDING in covers else []
     others = [p for kind in (STEPS, under_bridges.BRIDGE, under_bridges.TUNNEL) for p in under_bridges.areas_of(objects, kind)]
-    found = ground_edges.walls(z.ravel(), known.ravel(), centres, covers, under_bridges.areas_of(objects, ground_edges.UNDER), mapped,
-                               [*walls, *shapely.get_parts(houses), *others], reach)
-    ground = Walled(Grid.of(e0 + STEP / 2, n0 + STEP / 2, STEP, median_filter(z, 3)), z, known, walls + found, houses)
-    ground.found = found
+    return walls, houses, others
+
+
+def maybe_walls(reach, covers, objects, lines, bare, mapped, platforms=None):
+    """Where the scan's cells may show a wall that the survey doesn't have, `mapped` or not (ground_edges.walls()), for measure_walls.py."""
+    z, known, centres, _ = terrain(bare, reach, covers, objects, platforms)
+    walls, houses, others = built(covers, objects, lines)
+    return ground_edges.walls(z.ravel(), known.ravel(), centres, covers, under_bridges.areas_of(objects, ground_edges.UNDER), mapped,
+                              [*walls, *shapely.get_parts(houses), *others], reach)
+
+
+def ground_grid(bare, reach, covers, objects, lines, alone, tops, platforms=None):
+    """The terrain() as a swissdata.Grid, each side of a wall by itself (ground_walls.py), also of those that are `alone` in the scan, no
+    higher than the walls' `tops` beside them, and the paving level up to its edges (ground_edges.py); the scan's items used."""
+    z, known, _, items = terrain(bare, reach, covers, objects, platforms)
+    walls, houses, others = built(covers, objects, lines)
+    measured = wall_tops.Tops([*alone, *((wall, tops[key]) for wall in walls if (key := wall_tops.key(wall)) in tops)])
+    ground = Walled(Grid.of(reach[0] + STEP / 2, reach[1] + STEP / 2, STEP, median_filter(z, 3)), z, known, walls + [wall for wall, _ in alone], houses, measured)
     ground.pave(ground_edges.Paving(ground, covers, others, reach))
     return ground, items
 
@@ -278,15 +307,27 @@ def own_ground(cells, covered=()):
     return own
 
 
-def ground_of(reach, survey, objects, items, lines, mapped=(), platforms=None):
-    """ground_grid() of a box, from the survey's land cover, objects and lines there and swissALTI3D's `items`; the names of the sheets and scans used."""
+def raised_in(platforms, reach):
+    """The `platforms` (platforms.Platform) in a box, as platforms.Raised; None without one."""
+    near = [p._replace(area=area) for p in platforms if not (area := areas_only(shapely.intersection(p.area, shapely.box(*reach)))).is_empty]
+    return Raised(near) if near else None
+
+
+def sources_of(reach, survey, items):
+    """Of a box, from the survey's land cover there and swissALTI3D's `items`: its heights, the covers the ground goes by ({kind: area}) and the names of the sheets."""
     tiles = [items[f'{te}-{tn}'] for te, tn in sheets_of(reach)]
     bare = Grid([fetch(url, f'{name}.xyz.zip') for name, url in tiles], reach, 2)
     if not np.isfinite(bare.z).all():
         raise ValueError(f'{reach}: gaps in the elevation grid')
     through = {k: union(survey[k]) for kinds in (*under_bridges.THROUGH, (ground_edges.YARD, *ground_edges.EARTH, BUILDING)) for k in kinds if k in survey}
-    ground, scans = ground_grid(bare, reach, through, objects, lines, mapped, platforms)
-    return ground, [name for name, _ in tiles], scans
+    return bare, through, [name for name, _ in tiles]
+
+
+def ground_of(reach, survey, objects, items, lines, alone=(), tops={}, platforms=None):
+    """ground_grid() of a box, from the survey's land cover, objects and lines there and swissALTI3D's `items`; the names of the sheets and scans used."""
+    bare, through, tiles = sources_of(reach, survey, items)
+    ground, scans = ground_grid(bare, reach, through, objects, lines, alone, tops, platforms)
+    return ground, tiles, scans
 
 
 def build_square(square, given, items):
@@ -297,8 +338,8 @@ def build_square(square, given, items):
     reach = reach_of(square)
     survey, objects = land_cover(given['survey']['LCSF']), given['survey']['SOSF']
     platforms, platform_lines = given['platforms']
-    platforms = Raised([p._replace(area=area) for p in platforms if not (area := areas_only(shapely.intersection(p.area, shapely.box(*reach)))).is_empty]) if platforms else None
-    ground, tiles, scans = ground_of(reach, survey, objects, items, given['survey']['SOLI'], given['mapped'], platforms)
+    platforms = raised_in(platforms, reach)
+    ground, tiles, scans = ground_of(reach, survey, objects, items, given['survey']['SOLI'], given['alone'], given['tops'], platforms)
     steps = [rings for kind, rings in objects if kind == STEPS]
     treads = [line for kind, lines in given['survey']['SOLI'] if kind == STEPS for line in lines if len(line) >= 2]
     stair_specs = collect_stairs(reach, steps, treads, survey, given['osm_steps'], given['tlm_stairs'],
@@ -377,7 +418,7 @@ def build_square(square, given, items):
     mm = np.round((corners - (box[0], box[1], 0)) * 1000).astype(np.int64)
     print(f'{e}-{n}: {len(corners)} corners, {len(triangles)} triangles ({int(kerb.sum())} kerb, {len(stair_tris)} stair) in {tin.rounds} rounds; '
           f'{changed} street heights smoothed, {kept} kept; {tin.given_up} breakline pieces not kept', file=sys.stderr)
-    walls = areas_only([shapely.intersection(wall, shapely.box(*box)) for wall in ground.found])
+    walls = areas_only([shapely.intersection(wall, shapely.box(*box)) for wall, _ in given['alone']])
     return mm, triangles, cover, surface, walls, {'swissALTI3D': tiles, 'swissSURFACE3D': scans}
 
 
@@ -398,11 +439,11 @@ def pack(corners, triangles, cover, surface, walls):
                      cover[sort].astype(np.uint8).tobytes(), surface[sort].astype(np.uint8).tobytes(), shapely.to_wkb(walls)])
 
 
-def write_square(square, items, osm_steps, tlm_stairs, surfaces, pitch_lines, platforms, covered, mapped, last):
+def write_square(square, items, osm_steps, tlm_stairs, surfaces, pitch_lines, platforms, covered, alone, tops, last):
     """A square's file; its name and its entry in the index: the `last` one where nothing has changed."""
     name = '{}-{}'.format(*square)
     path = MADE / 'ground' / f'{name}.bin'
-    given = inputs(square, osm_steps, tlm_stairs, surfaces, pitch_lines, platforms, covered, mapped)
+    given = inputs(square, osm_steps, tlm_stairs, surfaces, pitch_lines, platforms, covered, alone, tops)
     made = made_from(square, given, items)
     if last.get('from') == made and path.exists() and hashlib.sha256(path.read_bytes()).hexdigest() == last['sha256']:
         return name, last
@@ -457,12 +498,12 @@ def main():
     osm_steps = read_osm_steps(osm.only('stairs', 'w/highway=steps'))
     tlm_stairs = read_tlm_stairs(TILES / 'stairs.json')
     surfaces, pitch_lines = surfaces_in(box), [lines(field) for field in read_fields()]
-    platforms, covered, mapped = read_platforms(), read_covered(), ground_edges.read(osm.only('walls', ground_edges.FILTER))
+    platforms, covered, (alone, tops) = read_platforms(), read_covered(), wall_tops.read()
     last = read_index().get('ground', {}).get('squares', {})
     done = {}
     with ProcessPoolExecutor(args.jobs) as pool:
         near = lambda square: {m: shapely.make_valid(shapely.clip_by_rect(area, *reach_of(square))) for m, area in surfaces.items()}
-        pending = [pool.submit(write_square, square, items, osm_steps, tlm_stairs, near(square), pitch_lines, platforms, covered, mapped, last.get('{}-{}'.format(*square), {}))
+        pending = [pool.submit(write_square, square, items, osm_steps, tlm_stairs, near(square), pitch_lines, platforms, covered, alone, tops, last.get('{}-{}'.format(*square), {}))
                    for square in sorted(chosen)]
         for job in as_completed(pending):
             name, entry = job.result()

@@ -12,6 +12,7 @@ import ground_cache
 from ground_tin import Tin
 from ground_walls import Walled
 from swissdata import Grid
+from wall_tops import Tops
 
 FOOT, WIDTH, HIGH = 20.4, 0.3, 5.0
 WALL = shapely.box(10, FOOT, 90, FOOT + WIDTH)   # a street south of it at 500 m, a garden north of it
@@ -25,12 +26,12 @@ class Street:
         return np.full(len(points), np.nan)
 
 
-def terrain(walls, buildings=()):
+def terrain(walls, buildings=(), tops=None):
     """A step of HIGH as the terrain's cells have it: the row that the wall cuts is between."""
     n = np.arange(-20, 61)
     z = np.repeat(np.select([n < 20, n == 20], [500, 500 + HIGH / 2], 500 + HIGH)[:, None], 141, 1)
     z[:, (np.arange(-20, 121) < 10) | (np.arange(-20, 121) >= 90)] = 500
-    return Walled(Grid.of(-19.5, -19.5, 1, median_filter(z, 3)), z, np.ones(z.shape, bool), walls, buildings)
+    return Walled(Grid.of(-19.5, -19.5, 1, median_filter(z, 3)), z, np.ones(z.shape, bool), walls, buildings, tops)
 
 
 class Walls(unittest.TestCase):
@@ -38,6 +39,21 @@ class Walls(unittest.TestCase):
         ground = terrain([WALL])
         self.assertAlmostEqual(ground.at_many([(50, FOOT - 0.3)])[0], 500, delta=0.05)
         self.assertAlmostEqual(ground.at_many([(50, FOOT + WIDTH + 0.3)])[0], 500 + HIGH, delta=0.05)
+
+    def test_not_over_the_walls_top(self):
+        ground = terrain([WALL], tops=Tops([(WALL, [([0, WALL.length], [500 + HIGH - 0.4] * 2)])]))
+        edge, behind, foot = ground.at_many([(50, FOOT + WIDTH), (50, FOOT + WIDTH + 3), (50, FOOT - 0.3)])
+        self.assertAlmostEqual(edge, 500 + HIGH - 0.4, delta=0.01)
+        self.assertAlmostEqual(behind, 500 + HIGH, delta=0.05)
+        self.assertAlmostEqual(foot, 500, delta=0.05)
+
+    def test_no_trench_where_the_top_is_measured_under_the_foot(self):
+        ground = terrain([WALL], tops=Tops([(WALL, [([0, WALL.length], [498, 498])])]))
+        np.testing.assert_allclose(ground.at_many([(50, FOOT), (50, FOOT + WIDTH)]), 500, atol=0.05)
+
+    def test_not_over_the_top_of_a_wall_with_a_house_at_its_foot(self):
+        ground = terrain([WALL], [shapely.box(0, FOOT - 8, 100, FOOT)], Tops([(WALL, [([0, WALL.length], [502, 502])])]))
+        self.assertAlmostEqual(ground.at_many([(50, FOOT + WIDTH)])[0], 502, delta=0.01)
 
     def test_only_a_wall_between_two_heights_rises(self):
         ground = terrain([WALL, shapely.box(10, 0, 90, 0.3)])
